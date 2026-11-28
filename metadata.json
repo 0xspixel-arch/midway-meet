@@ -1,0 +1,10 @@
+{
+  "name": "Midway Meet",
+  "description": "An application that calculates the midway point between your real-time GPS location and a friend's location using the Haversine formula. It displays both points and the midpoint on a map, and can provide information about the midpoint using Gemini.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
