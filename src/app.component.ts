@@ -1,12 +1,33 @@
-
-import { Component, ChangeDetectionStrategy, signal, computed, effect, ViewChild, ElementRef, AfterViewInit, inject, WritableSignal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  signal,
+  computed,
+  effect,
+  ViewChild,
+  ViewChildren,
+  QueryList,
+  ElementRef,
+  AfterViewInit,
+  OnDestroy,
+  inject,
+  WritableSignal,
+} from '@angular/core';
+import {
+  GoogleMap,
+  MapAdvancedMarker,
+  MapInfoWindow,
+  MapPolyline,
+} from '@angular/google-maps';
 import { LocationService, Coordinates } from './services/location.service';
 import { GeminiService, MidpointInfo } from './services/gemini.service';
-
-// Leaflet global declaration
-declare var L: any;
+import {
+  GoogleMaps,
+  GMP_ATTRIBUTION_ID,
+  NearbySpot,
+  DrivingRouteSummary,
+  SpotCategory,
+} from './services/google-maps';
 
 export interface CityPreset {
   name: string;
@@ -14,73 +35,186 @@ export interface CityPreset {
   friend: Coordinates;
 }
 
+export interface InfoWindowData {
+  title: string;
+  subtitle: string;
+  detail?: string;
+  rating?: number | null;
+  userRatingCount?: number | null;
+  mapsUrl?: string | null;
+  accent: 'sky' | 'rose' | 'emerald' | 'amber';
+}
+
+export interface SpotMarkerItem {
+  spot: NearbySpot;
+  index: number;
+  pinEl: HTMLElement;
+}
+
 @Component({
   selector: 'app-root',
   templateUrl: './app.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule]
+  imports: [GoogleMap, MapAdvancedMarker, MapPolyline, MapInfoWindow],
+  host: {
+    '(window:gmp-quota-exceeded)': 'onQuotaExceeded()',
+  },
 })
-export class AppComponent implements AfterViewInit {
-  locationService = inject(LocationService);
-  geminiService = inject(GeminiService);
+export class AppComponent implements AfterViewInit, OnDestroy {
+  private readonly locationService = inject(LocationService);
+  private readonly geminiService = inject(GeminiService);
+  private readonly googleMaps = inject(GoogleMaps);
 
-  @ViewChild('map') mapContainer!: ElementRef;
-  private map: any;
-  private userMarker: any;
-  private friendMarker: any;
-  private midpointMarker: any;
-  private connectionLine: any;
+  @ViewChild(GoogleMap) googleMapComponent?: GoogleMap;
+  @ViewChild('infoWindow') infoWindow?: MapInfoWindow;
+  @ViewChild('userAutocompleteHost') userAutocompleteHost?: ElementRef<HTMLDivElement>;
+  @ViewChild('friendAutocompleteHost') friendAutocompleteHost?: ElementRef<HTMLDivElement>;
+  @ViewChildren('spotMarkerRef') spotMarkerRefs?: QueryList<MapAdvancedMarker>;
 
-  // State signals
-  userLocation = this.locationService.userLocation;
-  isTracking = this.locationService.isTracking;
-  locationError = this.locationService.locationError;
+  private googleMapInstance: google.maps.Map | null = null;
+  private autocompleteMounted = false;
+  private mountedAutocompleteCleanups: Array<() => void> = [];
 
-  // Manual inputs
-  userManualLat = signal('');
-  userManualLng = signal('');
-  friendLat = signal('');
-  friendLng = signal('');
-  friendLocation: WritableSignal<Coordinates | null> = signal(null);
+  // Map initial viewport (kept static so user panning/zooming is never overwritten)
+  readonly initialCenter: google.maps.LatLngLiteral = { lat: 37.5566, lng: -122.1529 };
+  readonly initialZoom = 9;
+
+  // Google Maps Platform readiness & Tier 1/2 quota defense state
+  readonly mapsReady = this.googleMaps.isLoaded;
+  readonly mapsLoadError = this.googleMaps.loadError;
+  readonly quotaExceeded = signal(false);
+
+  // Map view controls
+  readonly selectedMapType = signal<'roadmap' | 'satellite' | 'hybrid' | 'terrain'>('roadmap');
+  readonly mapTypes: ReadonlyArray<{ id: 'roadmap' | 'satellite' | 'hybrid' | 'terrain'; label: string }> = [
+    { id: 'roadmap', label: 'Map' },
+    { id: 'hybrid', label: 'Hybrid' },
+    { id: 'satellite', label: 'Satellite' },
+    { id: 'terrain', label: 'Terrain' },
+  ];
+
+  // Location state signals
+  readonly userLocation = this.locationService.userLocation;
+  readonly isTracking = this.locationService.isTracking;
+  readonly locationError = this.locationService.locationError;
+
+  // Manual inputs & resolved place labels
+  readonly userManualLat = signal('');
+  readonly userManualLng = signal('');
+  readonly userPlaceLabel = signal<string | null>(null);
+  readonly friendLat = signal('');
+  readonly friendLng = signal('');
+  readonly friendPlaceLabel = signal<string | null>(null);
+  readonly friendLocation: WritableSignal<Coordinates | null> = signal(null);
 
   // Active map-click target mode: 'none' | 'user' | 'friend'
-  mapClickTarget = signal<'none' | 'user' | 'friend'>('none');
-  showManualUserInputs = signal(false);
+  readonly mapClickTarget = signal<'none' | 'user' | 'friend'>('none');
+  readonly showManualUserInputs = signal(false);
+  readonly showManualFriendInputs = signal(false);
 
   // Validation / status alerts
-  validationError = signal<string | null>(null);
-  infoMessage = signal<string | null>(null);
+  readonly validationError = signal<string | null>(null);
+  readonly infoMessage = signal<string | null>(null);
 
-  midpointInfo: WritableSignal<MidpointInfo | null> = signal(null);
-  isLoadingInfo = signal(false);
-  isSpeaking = signal(false);
+  // Places API (New) Nearby Meetup Spots state
+  readonly selectedCategory = signal<SpotCategory>('cafe');
+  readonly spotCategories: ReadonlyArray<{ id: SpotCategory; label: string }> = [
+    { id: 'cafe', label: 'Cafes' },
+    { id: 'restaurant', label: 'Dining' },
+    { id: 'park', label: 'Parks' },
+    { id: 'bar', label: 'Lounges' },
+  ];
+  readonly nearbySpots = signal<NearbySpot[]>([]);
+  readonly isLoadingSpots = signal(false);
+  readonly spotsError = signal<string | null>(null);
+  readonly spotsSearchedOnce = signal(false);
+
+  // Routes API driving route state
+  readonly userRoute = signal<DrivingRouteSummary | null>(null);
+  readonly friendRoute = signal<DrivingRouteSummary | null>(null);
+  readonly isLoadingRoutes = signal(false);
+  readonly routesError = signal<string | null>(null);
+
+  // Gemini AI Area Brief state
+  readonly midpointInfo: WritableSignal<MidpointInfo | null> = signal(null);
+  readonly isLoadingInfo = signal(false);
+  readonly isSpeaking = signal(false);
+
+  // Selected InfoWindow state
+  readonly selectedInfo = signal<InfoWindowData | null>(null);
 
   // Presets for quick demonstration
-  presets: CityPreset[] = [
+  readonly presets: ReadonlyArray<CityPreset> = [
     {
       name: 'SF ↔ San Jose',
       user: { lat: 37.7749, lng: -122.4194 },
-      friend: { lat: 37.3382, lng: -121.8863 }
+      friend: { lat: 37.3382, lng: -121.8863 },
     },
     {
       name: 'NYC ↔ Philadelphia',
-      user: { lat: 40.7128, lng: -74.0060 },
-      friend: { lat: 39.9526, lng: -75.1652 }
+      user: { lat: 40.7128, lng: -74.006 },
+      friend: { lat: 39.9526, lng: -75.1652 },
     },
     {
       name: 'London ↔ Oxford',
       user: { lat: 51.5074, lng: -0.1278 },
-      friend: { lat: 51.7520, lng: -1.2577 }
+      friend: { lat: 51.752, lng: -1.2577 },
     },
     {
       name: 'Tokyo ↔ Yokohama',
       user: { lat: 35.6762, lng: 139.6503 },
-      friend: { lat: 35.4437, lng: 139.6380 }
-    }
+      friend: { lat: 35.4437, lng: 139.638 },
+    },
   ];
 
-  // Computed signals
-  midpoint = computed(() => {
+  // Dedicated DOM nodes for AdvancedMarkerElement pins (never shared across markers)
+  readonly userPinEl: HTMLElement | null =
+    typeof document !== 'undefined'
+      ? this.createPinElement('#38bdf8', 'YOU', 'rgba(14, 165, 233, 0.8)')
+      : null;
+  readonly friendPinEl: HTMLElement | null =
+    typeof document !== 'undefined'
+      ? this.createPinElement('#fb7185', 'FRN', 'rgba(244, 63, 94, 0.8)')
+      : null;
+  readonly midpointPinEl: HTMLElement | null =
+    typeof document !== 'undefined'
+      ? this.createPinElement('#34d399', 'MID', 'rgba(16, 185, 129, 0.85)')
+      : null;
+
+  // Computed Google Map options (evaluated once Maps JS API is loaded)
+  readonly mapOptions = computed<google.maps.MapOptions>(() => {
+    const ready = this.mapsReady();
+    if (!ready || typeof google === 'undefined' || !google.maps) {
+      return {
+        mapId: 'DEMO_MAP_ID',
+        gestureHandling: 'greedy',
+        mapTypeControl: false,
+        fullscreenControl: false,
+        internalUsageAttributionIds: [GMP_ATTRIBUTION_ID],
+      };
+    }
+
+    return {
+      mapId: 'DEMO_MAP_ID',
+      colorScheme: google.maps.ColorScheme.DARK,
+      gestureHandling: 'greedy',
+      mapTypeControl: false,
+      fullscreenControl: false,
+      streetViewControl: true,
+      streetViewControlOptions: {
+        position: google.maps.ControlPosition.RIGHT_BOTTOM,
+      },
+      zoomControl: true,
+      zoomControlOptions: {
+        position: google.maps.ControlPosition.RIGHT_BOTTOM,
+      },
+      clickableIcons: true,
+      internalUsageAttributionIds: [GMP_ATTRIBUTION_ID],
+    };
+  });
+
+  // Computed geographic midpoint & Haversine metrics
+  readonly midpoint = computed<Coordinates | null>(() => {
     const user = this.userLocation();
     const friend = this.friendLocation();
     if (user && friend) {
@@ -89,40 +223,83 @@ export class AppComponent implements AfterViewInit {
     return null;
   });
 
-  distanceToMidpointKm = computed(() => {
+  readonly distanceToMidpointKm = computed<number | null>(() => {
     const user = this.userLocation();
     const mid = this.midpoint();
-    if (user && mid) {
-      return this.locationService.calculateDistance(user, mid);
-    }
-    return null;
+    return user && mid ? this.locationService.calculateDistance(user, mid) : null;
   });
 
-  totalDistanceKm = computed(() => {
+  readonly totalDistanceKm = computed<number | null>(() => {
     const user = this.userLocation();
     const friend = this.friendLocation();
-    if (user && friend) {
-      return this.locationService.calculateDistance(user, friend);
-    }
-    return null;
+    return user && friend ? this.locationService.calculateDistance(user, friend) : null;
   });
 
-  distanceToMidpointMiles = computed(() => {
+  readonly distanceToMidpointMiles = computed<number | null>(() => {
     const km = this.distanceToMidpointKm();
     return km !== null ? km * 0.621371 : null;
   });
 
-  totalDistanceMiles = computed(() => {
+  readonly totalDistanceMiles = computed<number | null>(() => {
     const km = this.totalDistanceKm();
     return km !== null ? km * 0.621371 : null;
   });
 
-  constructor() {
-    effect(() => {
-      this.updateMapMarkers();
-    });
+  // Geodesic dashed corridor path (used when driving routes are not active)
+  readonly geodesicPath = computed<google.maps.LatLngLiteral[]>(() => {
+    const user = this.userLocation();
+    const friend = this.friendLocation();
+    const mid = this.midpoint();
+    if (!user || !friend) return [];
+    return mid ? [user, mid, friend] : [user, friend];
+  });
 
-    // Sync user location to manual input fields when location changes
+  readonly geodesicPolylineOptions = computed<google.maps.PolylineOptions>(() => ({
+    geodesic: true,
+    strokeOpacity: 0,
+    icons: [
+      {
+        icon: {
+          path: 'M 0,-1 0,1',
+          strokeOpacity: 0.85,
+          strokeColor: '#818cf8',
+          scale: 3,
+        },
+        offset: '0',
+        repeat: '14px',
+      },
+    ],
+  }));
+
+  readonly userRoutePolylineOptions: google.maps.PolylineOptions = {
+    strokeColor: '#38bdf8',
+    strokeOpacity: 0.9,
+    strokeWeight: 4,
+  };
+
+  readonly friendRoutePolylineOptions: google.maps.PolylineOptions = {
+    strokeColor: '#fb7185',
+    strokeOpacity: 0.9,
+    strokeWeight: 4,
+  };
+
+  // Freshly created AdvancedMarkerElement DOM nodes for nearby spots
+  readonly spotMarkers = computed<SpotMarkerItem[]>(() => {
+    const spots = this.nearbySpots();
+    if (typeof document === 'undefined') return [];
+    return spots.map((spot, index) => ({
+      spot,
+      index,
+      pinEl: this.createSpotPinElement(index + 1, spot.name),
+    }));
+  });
+
+  readonly hasActiveDrivingRoutes = computed(
+    () => Boolean(this.userRoute()?.path.length || this.friendRoute()?.path.length)
+  );
+
+  constructor() {
+    // Sync user location to manual coordinate inputs
     effect(() => {
       const loc = this.userLocation();
       if (loc) {
@@ -131,7 +308,7 @@ export class AppComponent implements AfterViewInit {
       }
     });
 
-    // Sync friend location to input fields
+    // Sync friend location to manual coordinate inputs
     effect(() => {
       const loc = this.friendLocation();
       if (loc) {
@@ -139,56 +316,260 @@ export class AppComponent implements AfterViewInit {
         this.friendLng.set(loc.lng.toFixed(5));
       }
     });
+
+    // Fit map bounds automatically when user or friend coordinates update
+    effect(() => {
+      const user = this.userLocation();
+      const friend = this.friendLocation();
+      const mid = this.midpoint();
+      const ready = this.mapsReady();
+      if (ready && this.googleMapInstance && (user || friend || mid)) {
+        this.fitMapToPoints([user, friend, mid]);
+      }
+    });
+
+    // Mount PlaceAutocompleteElement controls once Google Maps Places library is ready
+    effect(() => {
+      if (this.mapsReady() && !this.autocompleteMounted) {
+        queueMicrotask(() => {
+          void this.mountPlaceAutocompletes();
+        });
+      }
+    });
   }
 
-  ngAfterViewInit() {
-    this.initMap();
+  async ngAfterViewInit(): Promise<void> {
+    if (!this.userLocation() && !this.friendLocation()) {
+      this.loadPreset(this.presets[0], false);
+    }
+
+    const loaded = await this.googleMaps.load();
+    if (loaded) {
+      await this.mountPlaceAutocompletes();
+    }
   }
 
-  toggleTracking() {
+  ngOnDestroy(): void {
+    this.stopSpeaking();
+    for (const cleanup of this.mountedAutocompleteCleanups) {
+      cleanup();
+    }
+    this.mountedAutocompleteCleanups = [];
+  }
+
+  onQuotaExceeded(): void {
+    this.quotaExceeded.set(true);
+  }
+
+  onMapInitialized(map: google.maps.Map): void {
+    this.googleMapInstance = map;
+    const user = this.userLocation();
+    const friend = this.friendLocation();
+    const mid = this.midpoint();
+    if (user || friend || mid) {
+      this.fitMapToPoints([user, friend, mid]);
+    }
+  }
+
+  onMapClick(event: google.maps.MapMouseEvent | google.maps.IconMouseEvent): void {
+    const target = this.mapClickTarget();
+    if (target === 'none' || !event.latLng) return;
+
+    const coords: Coordinates = {
+      lat: event.latLng.lat(),
+      lng: event.latLng.lng(),
+    };
+
+    if (target === 'user') {
+      this.locationService.setUserLocation(coords);
+      this.userPlaceLabel.set(null);
+      this.mapClickTarget.set('none');
+      this.resetMidpointDerivedData();
+      this.infoMessage.set('Your location set from map click.');
+    } else if (target === 'friend') {
+      this.friendLocation.set(coords);
+      this.friendPlaceLabel.set(null);
+      this.mapClickTarget.set('none');
+      this.resetMidpointDerivedData();
+      this.infoMessage.set("Friend's location set from map click.");
+    }
+  }
+
+  onUserMarkerDragEnd(event: google.maps.MapMouseEvent, markerRef: MapAdvancedMarker): void {
+    const coords = this.extractMarkerCoords(event, markerRef);
+    if (!coords) return;
+    this.locationService.setUserLocation(coords);
+    this.userPlaceLabel.set(null);
+    this.resetMidpointDerivedData();
+    this.infoMessage.set('Repositioned your pin.');
+  }
+
+  onFriendMarkerDragEnd(event: google.maps.MapMouseEvent, markerRef: MapAdvancedMarker): void {
+    const coords = this.extractMarkerCoords(event, markerRef);
+    if (!coords) return;
+    this.friendLocation.set(coords);
+    this.friendPlaceLabel.set(null);
+    this.resetMidpointDerivedData();
+    this.infoMessage.set("Repositioned friend's pin.");
+  }
+
+  openCoreMarkerInfo(
+    kind: 'user' | 'friend' | 'midpoint',
+    markerRef: MapAdvancedMarker
+  ): void {
+    if (!this.infoWindow) return;
+
+    if (kind === 'user') {
+      const loc = this.userLocation();
+      this.selectedInfo.set({
+        title: 'Your Location',
+        subtitle: this.userPlaceLabel() || 'Drag pin to reposition',
+        detail: loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : undefined,
+        accent: 'sky',
+      });
+    } else if (kind === 'friend') {
+      const loc = this.friendLocation();
+      this.selectedInfo.set({
+        title: "Friend's Location",
+        subtitle: this.friendPlaceLabel() || 'Drag pin to reposition',
+        detail: loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : undefined,
+        accent: 'rose',
+      });
+    } else {
+      const mid = this.midpoint();
+      const km = this.distanceToMidpointKm();
+      this.selectedInfo.set({
+        title: 'Geographic Midpoint',
+        subtitle: km !== null ? `${km.toFixed(1)} km from each traveler` : 'Halfway meeting spot',
+        detail: mid ? `${mid.lat.toFixed(6)}, ${mid.lng.toFixed(6)}` : undefined,
+        mapsUrl: mid
+          ? `https://www.google.com/maps/search/?api=1&query=${mid.lat},${mid.lng}`
+          : null,
+        accent: 'emerald',
+      });
+    }
+
+    this.infoWindow.open(markerRef);
+  }
+
+  openSpotInfo(spot: NearbySpot, markerRef: MapAdvancedMarker): void {
+    if (!this.infoWindow) return;
+    this.selectedInfo.set({
+      title: spot.name,
+      subtitle: spot.address,
+      detail: spot.businessStatus === 'OPERATIONAL' ? 'Open / Operational' : undefined,
+      rating: spot.rating,
+      userRatingCount: spot.userRatingCount,
+      mapsUrl:
+        spot.googleMapsURI ||
+        `https://www.google.com/maps/search/?api=1&query=${spot.location.lat},${spot.location.lng}`,
+      accent: 'amber',
+    });
+    this.infoWindow.open(markerRef);
+  }
+
+  focusSpotFromList(spot: NearbySpot, index: number): void {
+    if (this.googleMapInstance) {
+      this.googleMapInstance.panTo(spot.location);
+      const currentZoom = this.googleMapInstance.getZoom() ?? 12;
+      if (currentZoom < 14) {
+        this.googleMapInstance.setZoom(14);
+      }
+    }
+    const markerRef = this.spotMarkerRefs?.get(index);
+    if (markerRef) {
+      this.openSpotInfo(spot, markerRef);
+    }
+  }
+
+  fitCurrentView(): void {
+    const points: Array<Coordinates | null> = [
+      this.userLocation(),
+      this.friendLocation(),
+      this.midpoint(),
+      ...this.nearbySpots().map((s) => s.location),
+    ];
+    this.fitMapToPoints(points);
+  }
+
+  setMapType(typeId: 'roadmap' | 'satellite' | 'hybrid' | 'terrain'): void {
+    this.selectedMapType.set(typeId);
+  }
+
+  onUserLatInput(event: Event): void {
+    this.userManualLat.set((event.target as HTMLInputElement).value);
+  }
+
+  onUserLngInput(event: Event): void {
+    this.userManualLng.set((event.target as HTMLInputElement).value);
+  }
+
+  onFriendLatInput(event: Event): void {
+    this.friendLat.set((event.target as HTMLInputElement).value);
+  }
+
+  onFriendLngInput(event: Event): void {
+    this.friendLng.set((event.target as HTMLInputElement).value);
+  }
+
+  toggleTracking(): void {
     this.validationError.set(null);
     if (this.isTracking()) {
       this.locationService.stopTracking();
       this.infoMessage.set('GPS tracking paused.');
     } else {
       this.locationService.startTracking();
+      this.userPlaceLabel.set('Live GPS');
       this.infoMessage.set('Requesting GPS location...');
     }
   }
 
-  applyManualUserLocation() {
+  applyManualUserLocation(): void {
     this.validationError.set(null);
     const lat = parseFloat(this.userManualLat());
     const lng = parseFloat(this.userManualLng());
     if (this.isValidCoordinate(lat, lng)) {
       this.locationService.setUserLocation({ lat, lng });
+      this.userPlaceLabel.set(null);
+      this.resetMidpointDerivedData();
       this.infoMessage.set('Updated your location.');
     } else {
-      this.validationError.set('Please enter valid coordinates for your location (Latitude -90 to 90, Longitude -180 to 180).');
+      this.validationError.set(
+        'Please enter valid coordinates for your location (Latitude -90 to 90, Longitude -180 to 180).'
+      );
     }
   }
 
-  setFriendLocation() {
+  setFriendLocation(): void {
     this.validationError.set(null);
     const lat = parseFloat(this.friendLat());
     const lng = parseFloat(this.friendLng());
     if (this.isValidCoordinate(lat, lng)) {
       this.friendLocation.set({ lat, lng });
+      this.friendPlaceLabel.set(null);
+      this.resetMidpointDerivedData();
       this.infoMessage.set("Updated friend's location.");
     } else {
-      this.validationError.set("Please enter valid coordinates for friend's location (Latitude -90 to 90, Longitude -180 to 180).");
+      this.validationError.set(
+        "Please enter valid coordinates for friend's location (Latitude -90 to 90, Longitude -180 to 180)."
+      );
     }
   }
 
-  loadPreset(preset: CityPreset) {
+  loadPreset(preset: CityPreset, announce = true): void {
     this.validationError.set(null);
     this.locationService.setUserLocation(preset.user);
     this.friendLocation.set(preset.friend);
-    this.infoMessage.set(`Loaded preset: ${preset.name}`);
-    this.midpointInfo.set(null);
+    const parts = preset.name.split('↔').map((p) => p.trim());
+    this.userPlaceLabel.set(parts[0] || null);
+    this.friendPlaceLabel.set(parts[1] || null);
+    this.resetMidpointDerivedData();
+    if (announce) {
+      this.infoMessage.set(`Loaded preset: ${preset.name}`);
+    }
   }
 
-  setMapClickMode(mode: 'none' | 'user' | 'friend') {
+  setMapClickMode(mode: 'none' | 'user' | 'friend'): void {
     if (this.mapClickTarget() === mode) {
       this.mapClickTarget.set('none');
     } else {
@@ -201,19 +582,91 @@ export class AppComponent implements AfterViewInit {
     }
   }
 
-  dismissLocationError() {
+  selectSpotCategory(category: SpotCategory): void {
+    this.selectedCategory.set(category);
+    if (this.spotsSearchedOnce() && this.midpoint()) {
+      void this.searchNearbySpots();
+    }
+  }
+
+  async searchNearbySpots(): Promise<void> {
+    const mid = this.midpoint();
+    if (!mid) return;
+
+    this.isLoadingSpots.set(true);
+    this.spotsError.set(null);
+    this.infoWindow?.close();
+
+    // Scale search radius based on corridor length (clamped between 2km and 15km, well under 50km max)
+    const corridorKm = this.totalDistanceKm() ?? 20;
+    const radiusMeters = Math.min(Math.max(Math.round(corridorKm * 120), 2000), 15000);
+
+    const { spots, error } = await this.googleMaps.searchNearbyMeetupSpots(
+      mid,
+      this.selectedCategory(),
+      radiusMeters
+    );
+
+    this.nearbySpots.set(spots);
+    this.spotsError.set(error);
+    this.spotsSearchedOnce.set(true);
+    this.isLoadingSpots.set(false);
+
+    if (spots.length > 0 && this.googleMapInstance) {
+      this.fitMapToPoints([mid, ...spots.map((s) => s.location)]);
+    }
+  }
+
+  async computeDrivingRoutes(): Promise<void> {
+    const user = this.userLocation();
+    const friend = this.friendLocation();
+    const mid = this.midpoint();
+    if (!user || !friend || !mid) return;
+
+    this.isLoadingRoutes.set(true);
+    this.routesError.set(null);
+
+    const [userRes, friendRes] = await Promise.all([
+      this.googleMaps.computeDrivingRoute(user, mid),
+      this.googleMaps.computeDrivingRoute(friend, mid),
+    ]);
+
+    this.userRoute.set(userRes.route);
+    this.friendRoute.set(friendRes.route);
+
+    const combinedError = userRes.error || friendRes.error;
+    if (combinedError) {
+      this.routesError.set(combinedError);
+    } else if (!userRes.route && !friendRes.route) {
+      this.routesError.set('No driving road route found between these coordinates.');
+    }
+
+    this.isLoadingRoutes.set(false);
+
+    if (userRes.route || friendRes.route) {
+      this.fitMapToPoints([user, friend, mid]);
+    }
+  }
+
+  clearDrivingRoutes(): void {
+    this.userRoute.set(null);
+    this.friendRoute.set(null);
+    this.routesError.set(null);
+  }
+
+  dismissLocationError(): void {
     this.locationService.clearError();
   }
 
-  dismissValidationError() {
+  dismissValidationError(): void {
     this.validationError.set(null);
   }
 
-  dismissInfo() {
+  dismissInfo(): void {
     this.infoMessage.set(null);
   }
 
-  async fetchMidpointInfo() {
+  async fetchMidpointInfo(): Promise<void> {
     const mid = this.midpoint();
     if (!mid) return;
     this.isLoadingInfo.set(true);
@@ -222,8 +675,8 @@ export class AppComponent implements AfterViewInit {
     this.midpointInfo.set(info);
     this.isLoadingInfo.set(false);
   }
-  
-  speak(text: string) {
+
+  speak(text: string): void {
     if (!text || this.isSpeaking()) return;
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -243,164 +696,215 @@ export class AppComponent implements AfterViewInit {
     }
   }
 
-  stopSpeaking() {
+  stopSpeaking(): void {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       this.isSpeaking.set(false);
     }
   }
 
+  private resetMidpointDerivedData(): void {
+    this.midpointInfo.set(null);
+    this.nearbySpots.set([]);
+    this.spotsError.set(null);
+    this.spotsSearchedOnce.set(false);
+    this.userRoute.set(null);
+    this.friendRoute.set(null);
+    this.routesError.set(null);
+    this.infoWindow?.close();
+  }
+
+  private async mountPlaceAutocompletes(): Promise<void> {
+    if (this.autocompleteMounted || !this.mapsReady()) return;
+    if (!this.userAutocompleteHost?.nativeElement || !this.friendAutocompleteHost?.nativeElement) {
+      return;
+    }
+
+    try {
+      const placesLib = (await google.maps.importLibrary('places')) as google.maps.PlacesLibrary;
+      const PlaceAutocompleteCtor = placesLib?.PlaceAutocompleteElement;
+      if (!PlaceAutocompleteCtor) return;
+
+      this.autocompleteMounted = true;
+
+      this.attachAutocompleteWidget(
+        PlaceAutocompleteCtor,
+        this.userAutocompleteHost.nativeElement,
+        'Search your address or city...',
+        (coords, label) => {
+          this.locationService.setUserLocation(coords);
+          this.userPlaceLabel.set(label);
+          this.resetMidpointDerivedData();
+          this.infoMessage.set(`Your location set to ${label}.`);
+        }
+      );
+
+      this.attachAutocompleteWidget(
+        PlaceAutocompleteCtor,
+        this.friendAutocompleteHost.nativeElement,
+        "Search friend's address or city...",
+        (coords, label) => {
+          this.friendLocation.set(coords);
+          this.friendPlaceLabel.set(label);
+          this.resetMidpointDerivedData();
+          this.infoMessage.set(`Friend's location set to ${label}.`);
+        }
+      );
+    } catch (error) {
+      console.error('Failed to mount PlaceAutocompleteElement:', error);
+      this.googleMaps.checkAndDispatchQuotaError(error);
+    }
+  }
+
+  private attachAutocompleteWidget(
+    PlaceAutocompleteCtor: typeof google.maps.places.PlaceAutocompleteElement,
+    hostEl: HTMLElement,
+    placeholder: string,
+    onResolved: (coords: Coordinates, label: string) => void
+  ): void {
+    hostEl.replaceChildren();
+    const widget = new PlaceAutocompleteCtor({});
+    widget.setAttribute('internal-usage-attribution-ids', GMP_ATTRIBUTION_ID);
+    widget.setAttribute('placeholder', placeholder);
+
+    const handleSelect = async (rawEvent: Event) => {
+      try {
+        const selectEvent = rawEvent as unknown as {
+          placePrediction?: { toPlace: () => google.maps.places.Place };
+        };
+        const prediction = selectEvent.placePrediction;
+        if (!prediction) return;
+
+        const place = prediction.toPlace();
+        await place.fetchFields({
+          fields: ['displayName', 'formattedAddress', 'location'],
+        });
+
+        if (place.location) {
+          const coords: Coordinates = {
+            lat: place.location.lat(),
+            lng: place.location.lng(),
+          };
+          const label = place.displayName || place.formattedAddress || 'Selected Place';
+          onResolved(coords, label);
+        }
+      } catch (err) {
+        console.error('PlaceAutocomplete selection failed:', err);
+        this.googleMaps.checkAndDispatchQuotaError(err);
+      }
+    };
+
+    widget.addEventListener('gmp-select', handleSelect);
+    hostEl.appendChild(widget);
+
+    this.mountedAutocompleteCleanups.push(() => {
+      widget.removeEventListener('gmp-select', handleSelect);
+      widget.remove();
+    });
+  }
+
+  private fitMapToPoints(points: Array<Coordinates | null | undefined>): void {
+    if (!this.googleMapInstance || typeof google === 'undefined' || !google.maps) return;
+    const valid = points.filter((p): p is Coordinates => Boolean(p));
+    if (valid.length === 0) return;
+
+    if (valid.length === 1) {
+      this.googleMapInstance.panTo(valid[0]);
+      this.googleMapInstance.setZoom(12);
+      return;
+    }
+
+    const bounds = new google.maps.LatLngBounds();
+    for (const pt of valid) {
+      bounds.extend(pt);
+    }
+
+    // Add generous left padding on desktop so markers stay clear of the floating glass panel
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    this.googleMapInstance.fitBounds(bounds, {
+      top: 72,
+      right: 72,
+      bottom: 72,
+      left: isDesktop ? 470 : 48,
+    });
+  }
+
+  private extractMarkerCoords(
+    event: google.maps.MapMouseEvent,
+    markerRef: MapAdvancedMarker
+  ): Coordinates | null {
+    if (event.latLng) {
+      return { lat: event.latLng.lat(), lng: event.latLng.lng() };
+    }
+    const pos = markerRef.advancedMarker?.position;
+    if (!pos) return null;
+    if (typeof (pos as google.maps.LatLng).lat === 'function') {
+      const ll = pos as google.maps.LatLng;
+      return { lat: ll.lat(), lng: ll.lng() };
+    }
+    const literal = pos as google.maps.LatLngLiteral;
+    if (typeof literal.lat === 'number' && typeof literal.lng === 'number') {
+      return { lat: literal.lat, lng: literal.lng };
+    }
+    return null;
+  }
+
   private isValidCoordinate(lat: number, lng: number): boolean {
     return !isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
   }
 
-  private initMap() {
-    if (typeof L === 'undefined' || !this.mapContainer) return;
+  private createPinElement(color: string, label: string, bgRgba: string): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.style.display = 'flex';
+    wrapper.style.flexDirection = 'column';
+    wrapper.style.alignItems = 'center';
+    wrapper.style.cursor = 'pointer';
+    wrapper.style.userSelect = 'none';
 
-    this.map = L.map(this.mapContainer.nativeElement, {
-      zoomControl: true,
-    }).setView([37.7749, -122.4194], 5);
+    const badge = document.createElement('div');
+    badge.textContent = label;
+    badge.style.padding = '3px 9px';
+    badge.style.borderRadius = '9999px';
+    badge.style.fontSize = '10px';
+    badge.style.fontWeight = '800';
+    badge.style.letterSpacing = '0.08em';
+    badge.style.color = '#ffffff';
+    badge.style.background = bgRgba;
+    badge.style.backdropFilter = 'blur(12px)';
+    badge.style.border = '1px solid rgba(255, 255, 255, 0.45)';
+    badge.style.boxShadow = `0 8px 20px -4px rgba(0, 0, 0, 0.55), 0 0 12px ${color}66`;
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(this.map);
+    const dot = document.createElement('div');
+    dot.style.width = '10px';
+    dot.style.height = '10px';
+    dot.style.borderRadius = '9999px';
+    dot.style.marginTop = '4px';
+    dot.style.backgroundColor = color;
+    dot.style.border = '2px solid rgba(255, 255, 255, 0.9)';
+    dot.style.boxShadow = `0 0 10px ${color}`;
 
-    // Map click handler for interactive positioning
-    this.map.on('click', (e: any) => {
-      const target = this.mapClickTarget();
-      if (target === 'user') {
-        this.locationService.setUserLocation({ lat: e.latlng.lat, lng: e.latlng.lng });
-        this.mapClickTarget.set('none');
-        this.infoMessage.set('Your location set from map click.');
-      } else if (target === 'friend') {
-        this.friendLocation.set({ lat: e.latlng.lat, lng: e.latlng.lng });
-        this.mapClickTarget.set('none');
-        this.infoMessage.set("Friend's location set from map click.");
-      }
-    });
-
-    // Invalidate map size after DOM settles
-    setTimeout(() => {
-      this.map.invalidateSize();
-      // If default locations are not set, load SF-SJ preset as helpful initial view
-      if (!this.userLocation() && !this.friendLocation()) {
-        this.loadPreset(this.presets[0]);
-      }
-    }, 250);
+    wrapper.appendChild(badge);
+    wrapper.appendChild(dot);
+    return wrapper;
   }
 
-  private createMarkerIcon(color: string, label: string, bgRgba: string) {
-    const iconHtml = `
-      <div class="relative flex flex-col items-center justify-center cursor-pointer group transition-transform duration-200 hover:scale-110">
-        <div class="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase flex items-center justify-center text-white" 
-             style="background: ${bgRgba}; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.4); box-shadow: 0 8px 20px -4px rgba(0,0,0,0.5), 0 0 12px ${color}66;">
-          ${label}
-        </div>
-        <div class="w-2.5 h-2.5 rounded-full mt-1" style="background-color: ${color}; border: 1.5px solid rgba(255,255,255,0.8); box-shadow: 0 0 8px ${color};"></div>
-      </div>
-    `;
-    return L.divIcon({
-      html: iconHtml,
-      className: 'custom-map-pin',
-      iconSize: [44, 44],
-      iconAnchor: [22, 34],
-      popupAnchor: [0, -34]
-    });
-  }
-
-  private updateMapMarkers() {
-    if (!this.map) return;
-    
-    const user = this.userLocation();
-    const friend = this.friendLocation();
-    const mid = this.midpoint();
-
-    // User marker
-    if (user) {
-      if (!this.userMarker) {
-        this.userMarker = L.marker([user.lat, user.lng], { 
-          icon: this.createMarkerIcon('#38bdf8', 'YOU', 'rgba(14, 165, 233, 0.7)'),
-          draggable: true 
-        }).addTo(this.map);
-        this.userMarker.bindPopup("<b>Your Location</b><br><span class='text-xs opacity-75'>Drag to reposition</span>");
-        this.userMarker.on('dragend', (e: any) => {
-          const pos = e.target.getLatLng();
-          this.locationService.setUserLocation({ lat: pos.lat, lng: pos.lng });
-        });
-      } else {
-        this.userMarker.setLatLng([user.lat, user.lng]);
-      }
-    } else if (this.userMarker) {
-      this.userMarker.remove();
-      this.userMarker = null;
-    }
-
-    // Friend marker
-    if (friend) {
-      if (!this.friendMarker) {
-        this.friendMarker = L.marker([friend.lat, friend.lng], { 
-          icon: this.createMarkerIcon('#fb7185', 'FRN', 'rgba(244, 63, 94, 0.7)'),
-          draggable: true
-        }).addTo(this.map);
-        this.friendMarker.bindPopup("<b>Friend's Location</b><br><span class='text-xs opacity-75'>Drag to reposition</span>");
-        this.friendMarker.on('dragend', (e: any) => {
-          const pos = e.target.getLatLng();
-          this.friendLocation.set({ lat: pos.lat, lng: pos.lng });
-        });
-      } else {
-        this.friendMarker.setLatLng([friend.lat, friend.lng]);
-      }
-    } else if (this.friendMarker) {
-      this.friendMarker.remove();
-      this.friendMarker = null;
-    }
-
-    // Midpoint marker
-    if (mid) {
-      if (!this.midpointMarker) {
-        this.midpointMarker = L.marker([mid.lat, mid.lng], { 
-          icon: this.createMarkerIcon('#34d399', 'MID', 'rgba(16, 185, 129, 0.75)')
-        }).addTo(this.map);
-        this.midpointMarker.bindPopup("<b>Midway Meeting Spot!</b>");
-      } else {
-        this.midpointMarker.setLatLng([mid.lat, mid.lng]);
-      }
-    } else if (this.midpointMarker) {
-      this.midpointMarker.remove();
-      this.midpointMarker = null;
-    }
-
-    // Polyline connecting points with soft glass aesthetic
-    if (user && friend) {
-      const latlngs = [
-        [user.lat, user.lng],
-        ...(mid ? [[mid.lat, mid.lng]] : []),
-        [friend.lat, friend.lng]
-      ];
-      if (!this.connectionLine) {
-        this.connectionLine = L.polyline(latlngs, {
-          color: '#818cf8',
-          weight: 2.5,
-          dashArray: '5, 8',
-          opacity: 0.8
-        }).addTo(this.map);
-      } else {
-        this.connectionLine.setLatLngs(latlngs);
-      }
-    } else if (this.connectionLine) {
-      this.connectionLine.remove();
-      this.connectionLine = null;
-    }
-
-    // Adjust map view bounding box
-    const bounds: any[] = [];
-    if (user) bounds.push([user.lat, user.lng]);
-    if (friend) bounds.push([friend.lat, friend.lng]);
-    if (mid) bounds.push([mid.lat, mid.lng]);
-
-    if (bounds.length > 0) {
-      this.map.fitBounds(bounds, { padding: [60, 60], maxZoom: 13 });
-    }
+  private createSpotPinElement(index: number, title: string): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.title = title;
+    wrapper.style.display = 'flex';
+    wrapper.style.alignItems = 'center';
+    wrapper.style.justifyContent = 'center';
+    wrapper.style.width = '26px';
+    wrapper.style.height = '26px';
+    wrapper.style.borderRadius = '9999px';
+    wrapper.style.background = 'rgba(245, 158, 11, 0.92)';
+    wrapper.style.border = '2px solid rgba(255, 255, 255, 0.9)';
+    wrapper.style.color = '#0f172a';
+    wrapper.style.fontSize = '11px';
+    wrapper.style.fontWeight = '800';
+    wrapper.style.cursor = 'pointer';
+    wrapper.style.boxShadow = '0 6px 16px rgba(0, 0, 0, 0.55), 0 0 10px rgba(245, 158, 11, 0.45)';
+    wrapper.textContent = String(index);
+    return wrapper;
   }
 }

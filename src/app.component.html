@@ -1,322 +1,731 @@
-<div class="relative h-screen w-screen font-sans antialiased overflow-hidden bg-slate-950 text-slate-200 selection:bg-indigo-500/30 selection:text-white">
-  <!-- Interactive Leaflet Map -->
-  <div #map id="midway-map" class="h-full w-full z-0"></div>
-
-  <!-- Map Click Active Prompt Overlay Banner -->
-  @if (mapClickTarget() !== 'none') {
-    <div class="absolute top-4 left-1/2 transform -translate-x-1/2 z-30 bg-slate-900/80 backdrop-blur-xl text-white px-5 py-2.5 rounded-full shadow-[0_12px_32px_rgba(0,0,0,0.5)] border border-indigo-400/40 flex items-center gap-3 animate-bounce">
-      <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></div>
-      <span class="text-xs font-medium tracking-wide">
-        Click anywhere on the map to set 
-        <span class="uppercase font-bold text-indigo-300 underline tracking-wider ml-0.5">{{ mapClickTarget() === 'user' ? 'Your Location' : "Friend's Location" }}</span>
+<div class="relative h-screen w-screen font-sans antialiased overflow-hidden bg-slate-950 text-slate-200 selection:bg-indigo-500/30 selection:text-white flex flex-col">
+  <!-- Tier 1 & Tier 2 Client-Side Quota Defense Banner -->
+  @if (quotaExceeded()) {
+    <div class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex-shrink-0">
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>
+        for instructions to update your account.
       </span>
-      <button (click)="setMapClickMode('none')" class="ml-1 bg-white/10 hover:bg-white/20 active:bg-white/30 text-slate-200 border border-white/15 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition backdrop-blur-md">
-        Cancel
-      </button>
     </div>
   }
 
-  <!-- Main Floating Control Panel (Muted Glassmorphic Surface) -->
-  <div class="absolute top-3 left-3 right-3 md:right-auto md:w-[430px] z-20 pointer-events-none">
-    <div class="pointer-events-auto bg-slate-950/70 backdrop-blur-2xl rounded-2xl shadow-[0_24px_50px_-12px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.08)] p-4 md:p-5 space-y-3.5 max-h-[92vh] overflow-y-auto scrollbar-glass transition-all">
-      
-      <!-- App Header -->
-      <header class="flex items-center justify-between border-b border-white/[0.08] pb-3">
-        <div>
-          <div class="flex items-center gap-2.5">
-            <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500/30 to-slate-700/40 border border-indigo-400/30 backdrop-blur-md flex items-center justify-center text-indigo-300 font-bold text-xs shadow-inner">
-              M
-            </div>
-            <h1 class="text-lg font-semibold text-slate-100 tracking-tight">Midway Meet</h1>
-          </div>
-          <p class="text-[11px] text-slate-400 mt-0.5">Muted geographic midpoint & spot explorer</p>
-        </div>
-      </header>
-
-      <!-- Alert Banners -->
-      @if (locationError()) {
-        <div class="bg-amber-500/10 backdrop-blur-md border border-amber-500/25 text-amber-200/90 p-3 rounded-xl text-xs space-y-1 relative">
-          <div class="flex items-start justify-between">
-            <div class="flex items-center gap-1.5 font-medium text-amber-200">
-              <svg class="w-4 h-4 text-amber-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              <span>Location Notice</span>
-            </div>
-            <button (click)="dismissLocationError()" class="text-amber-300/80 hover:text-amber-200 text-sm font-bold leading-none">&times;</button>
-          </div>
-          <p class="pl-5 leading-relaxed text-amber-200/80">{{ locationError() }}</p>
-          <div class="pl-5 pt-1 flex gap-2">
-            <button (click)="setMapClickMode('user')" class="underline font-medium hover:text-white transition">
-              Pin on map
-            </button>
-            <span>&bull;</span>
-            <button (click)="showManualUserInputs.set(true)" class="underline font-medium hover:text-white transition">
-              Enter coordinates
-            </button>
-          </div>
-        </div>
-      }
-
-      @if (validationError()) {
-        <div class="bg-rose-500/10 backdrop-blur-md border border-rose-500/25 text-rose-200/90 p-3 rounded-xl text-xs flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <svg class="w-4 h-4 text-rose-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span>{{ validationError() }}</span>
-          </div>
-          <button (click)="dismissValidationError()" class="text-rose-300 hover:text-rose-100 font-bold ml-2">&times;</button>
-        </div>
-      }
-
-      @if (infoMessage()) {
-        <div class="bg-indigo-500/10 backdrop-blur-md border border-indigo-500/25 text-indigo-200/90 p-2.5 rounded-xl text-xs flex items-center justify-between">
-          <span>{{ infoMessage() }}</span>
-          <button (click)="dismissInfo()" class="text-indigo-300 hover:text-indigo-100 font-bold ml-2">&times;</button>
-        </div>
-      }
-
-      <!-- Quick Preset Cities -->
-      <div class="space-y-1.5">
-        <label class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Quick Presets</label>
-        <div class="grid grid-cols-2 gap-1.5">
-          @for (preset of presets; track preset.name) {
-            <button (click)="loadPreset(preset)" 
-                    class="px-2.5 py-1.5 text-xs font-medium bg-white/[0.03] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.08] hover:border-white/20 rounded-lg text-slate-300 hover:text-slate-100 transition backdrop-blur-md text-left truncate">
-              {{ preset.name }}
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Section 1: Your Location (Muted Sky Tone) -->
-      <div class="p-3.5 bg-white/[0.025] backdrop-blur-md rounded-xl border border-sky-400/20 space-y-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)]">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-full bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center text-[10px] font-bold">1</span>
-            <h2 class="font-medium text-xs text-sky-200 uppercase tracking-wider">Your Location</h2>
-          </div>
-          @if (isTracking()) {
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 backdrop-blur-sm">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1"></span>
-              GPS Active
-            </span>
-          }
-        </div>
-
-        @if (userLocation(); as loc) {
-          <div class="font-mono text-xs text-slate-200 bg-slate-950/40 border border-white/[0.06] px-2.5 py-1.5 rounded-lg flex justify-between items-center">
-            <span class="text-slate-400">Lat: <b class="text-sky-300 font-medium">{{ loc.lat.toFixed(5) }}</b></span>
-            <span class="text-slate-400">Lng: <b class="text-sky-300 font-medium">{{ loc.lng.toFixed(5) }}</b></span>
-          </div>
-        } @else {
-          <p class="text-xs text-slate-400">Start GPS tracking or set coordinates below.</p>
+  <!-- Full-Viewport Map Stage -->
+  <div class="relative flex-1 w-full h-full overflow-hidden">
+    <!-- Interactive Google Map (@angular/google-maps) -->
+    @if (mapsReady()) {
+      <google-map
+        class="block w-full h-full z-0"
+        height="100%"
+        width="100%"
+        [center]="initialCenter"
+        [zoom]="initialZoom"
+        [mapId]="'DEMO_MAP_ID'"
+        [mapTypeId]="selectedMapType()"
+        [options]="mapOptions()"
+        (mapInitialized)="onMapInitialized($event)"
+        (mapClick)="onMapClick($event)"
+        (authFailure)="onQuotaExceeded()"
+      >
+        <!-- Geodesic dashed corridor line when driving routes are not active -->
+        @if (!hasActiveDrivingRoutes() && geodesicPath().length >= 2) {
+          <map-polyline
+            [path]="geodesicPath()"
+            [options]="geodesicPolylineOptions()"
+          ></map-polyline>
         }
 
-        <div class="grid grid-cols-2 gap-2 pt-0.5">
-          <button (click)="toggleTracking()" 
-                  [class]="isTracking() ? 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/30 text-rose-200' : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/30 text-sky-200'"
-                  class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm flex items-center justify-center gap-1.5 shadow-sm">
-            <svg class="w-3.5 h-3.5 opacity-80" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-            {{ isTracking() ? 'Stop GPS' : 'Use My GPS' }}
-          </button>
-
-          <button (click)="setMapClickMode('user')"
-                  [class]="mapClickTarget() === 'user' ? 'bg-sky-500/30 border-sky-400 text-sky-100 ring-1 ring-sky-400/40' : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10 text-slate-200'"
-                  class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm flex items-center justify-center gap-1.5 shadow-sm">
-            <svg class="w-3.5 h-3.5 opacity-80" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
-            </svg>
-            {{ mapClickTarget() === 'user' ? 'Cancel Click' : 'Click Map' }}
-          </button>
-        </div>
-
-        <!-- Manual user coordinates accordion -->
-        <div class="pt-0.5">
-          <button (click)="showManualUserInputs.set(!showManualUserInputs())" class="text-[11px] font-medium text-slate-400 hover:text-slate-200 transition flex items-center gap-1">
-            <span>{{ showManualUserInputs() ? '▲ Hide manual coordinates' : '▼ Type manual coordinates' }}</span>
-          </button>
-          
-          @if (showManualUserInputs()) {
-            <div class="mt-2 space-y-2 pt-2 border-t border-white/[0.06]">
-              <div class="grid grid-cols-2 gap-2">
-                <input type="number" step="any" [ngModel]="userManualLat()" (ngModelChange)="userManualLat.set($event)" placeholder="Latitude (e.g. 37.77)" class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-sky-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none">
-                <input type="number" step="any" [ngModel]="userManualLng()" (ngModelChange)="userManualLng.set($event)" placeholder="Longitude (e.g. -122.41)" class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-sky-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none">
-              </div>
-              <button (click)="applyManualUserLocation()" class="w-full bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 font-medium py-1.5 px-3 rounded-lg text-xs transition backdrop-blur-sm">
-                Apply My Coordinates
-              </button>
-            </div>
+        <!-- Active Driving Route Polylines (Routes API) -->
+        @if (userRoute(); as uRoute) {
+          @if (uRoute.path.length > 0) {
+            <map-polyline
+              [path]="uRoute.path"
+              [options]="userRoutePolylineOptions"
+            ></map-polyline>
           }
-        </div>
-      </div>
-
-      <!-- Section 2: Friend's Location (Muted Rose Tone) -->
-      <div class="p-3.5 bg-white/[0.025] backdrop-blur-md rounded-xl border border-rose-400/20 space-y-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)]">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-full bg-rose-500/20 border border-rose-400/30 text-rose-300 flex items-center justify-center text-[10px] font-bold">2</span>
-            <h2 class="font-medium text-xs text-rose-200 uppercase tracking-wider">Friend's Location</h2>
-          </div>
-          @if (friendLocation(); as floc) {
-            <span class="text-[11px] font-mono text-rose-300/80">
-              {{ floc.lat.toFixed(3) }}, {{ floc.lng.toFixed(3) }}
-            </span>
+        }
+        @if (friendRoute(); as fRoute) {
+          @if (fRoute.path.length > 0) {
+            <map-polyline
+              [path]="fRoute.path"
+              [options]="friendRoutePolylineOptions"
+            ></map-polyline>
           }
-        </div>
+        }
 
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="text-[10px] uppercase font-medium text-slate-400 block mb-0.5">Latitude</label>
-            <input type="number" step="any" [ngModel]="friendLat()" (ngModelChange)="friendLat.set($event)" placeholder="-90 to 90" class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-rose-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none">
-          </div>
-          <div>
-            <label class="text-[10px] uppercase font-medium text-slate-400 block mb-0.5">Longitude</label>
-            <input type="number" step="any" [ngModel]="friendLng()" (ngModelChange)="friendLng.set($event)" placeholder="-180 to 180" class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-rose-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none">
-          </div>
-        </div>
+        <!-- Your Location Marker (Draggable AdvancedMarkerElement) -->
+        @if (userLocation(); as uLoc) {
+          <map-advanced-marker
+            #userMarkerRef="mapAdvancedMarker"
+            [position]="uLoc"
+            [title]="'Your Location (Drag to reposition)'"
+            [content]="userPinEl"
+            [gmpDraggable]="true"
+            [zIndex]="30"
+            (mapClick)="openCoreMarkerInfo('user', userMarkerRef)"
+            (mapDragend)="onUserMarkerDragEnd($event, userMarkerRef)"
+          ></map-advanced-marker>
+        }
 
-        <div class="grid grid-cols-2 gap-2 pt-0.5">
-          <button (click)="setFriendLocation()" class="w-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 font-medium py-1.5 px-3 rounded-lg text-xs transition backdrop-blur-sm shadow-sm">
-            Save Friend Spot
-          </button>
-          <button (click)="setMapClickMode('friend')" 
-                  [class]="mapClickTarget() === 'friend' ? 'bg-rose-500/30 border-rose-400 text-rose-100 ring-1 ring-rose-400/40' : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10 text-slate-200'"
-                  class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm shadow-sm flex items-center justify-center gap-1">
-            {{ mapClickTarget() === 'friend' ? 'Cancel Click' : 'Click Map' }}
-          </button>
-        </div>
-      </div>
+        <!-- Friend's Location Marker (Draggable AdvancedMarkerElement) -->
+        @if (friendLocation(); as fLoc) {
+          <map-advanced-marker
+            #friendMarkerRef="mapAdvancedMarker"
+            [position]="fLoc"
+            [title]="'Friend Location (Drag to reposition)'"
+            [content]="friendPinEl"
+            [gmpDraggable]="true"
+            [zIndex]="30"
+            (mapClick)="openCoreMarkerInfo('friend', friendMarkerRef)"
+            (mapDragend)="onFriendMarkerDragEnd($event, friendMarkerRef)"
+          ></map-advanced-marker>
+        }
 
-      <!-- Section 3: Meetup Results (Muted Emerald Tone) -->
-      @if (midpoint(); as mid) {
-        <div class="p-3.5 bg-white/[0.035] backdrop-blur-md rounded-xl border border-emerald-400/25 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center text-[10px] font-bold">3</span>
-              <h2 class="font-medium text-xs text-emerald-200 uppercase tracking-wider">Meetup Point Calculated</h2>
-            </div>
-            <span class="px-2 py-0.5 bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold rounded uppercase tracking-wider backdrop-blur-sm">
-              Haversine
-            </span>
-          </div>
+        <!-- Geographic Midpoint Marker -->
+        @if (midpoint(); as midLoc) {
+          <map-advanced-marker
+            #midMarkerRef="mapAdvancedMarker"
+            [position]="midLoc"
+            [title]="'Geographic Midpoint'"
+            [content]="midpointPinEl"
+            [zIndex]="40"
+            (mapClick)="openCoreMarkerInfo('midpoint', midMarkerRef)"
+          ></map-advanced-marker>
+        }
 
-          <!-- Midpoint coordinates -->
-          <div class="grid grid-cols-2 gap-2 bg-slate-950/40 border border-white/[0.06] p-2.5 rounded-lg">
-            <div>
-              <span class="text-[10px] uppercase font-medium text-slate-400 block">Midpoint Lat</span>
-              <span class="font-mono text-xs font-medium text-emerald-300">{{ mid.lat.toFixed(6) }}</span>
-            </div>
-            <div>
-              <span class="text-[10px] uppercase font-medium text-slate-400 block">Midpoint Lng</span>
-              <span class="font-mono text-xs font-medium text-emerald-300">{{ mid.lng.toFixed(6) }}</span>
-            </div>
-          </div>
+        <!-- Nearby Meetup Spot Markers (Places API New) -->
+        @for (item of spotMarkers(); track item.spot.id) {
+          <map-advanced-marker
+            #spotMarkerRef="mapAdvancedMarker"
+            [position]="item.spot.location"
+            [title]="item.spot.name"
+            [content]="item.pinEl"
+            [zIndex]="20"
+            (mapClick)="openSpotInfo(item.spot, spotMarkerRef)"
+          ></map-advanced-marker>
+        }
 
-          <!-- Distance Metrics -->
-          <div class="grid grid-cols-2 gap-2 text-xs">
-            <div class="p-2 bg-white/[0.03] border border-white/[0.06] rounded-lg">
-              <span class="text-[10px] text-slate-400 font-medium block">Distance From You</span>
-              <p class="font-medium text-slate-100 font-mono mt-0.5">
-                {{ distanceToMidpointKm()?.toFixed(2) }} km 
-                <span class="text-[10px] text-slate-400">({{ distanceToMidpointMiles()?.toFixed(1) }} mi)</span>
-              </p>
-            </div>
-            <div class="p-2 bg-white/[0.03] border border-white/[0.06] rounded-lg">
-              <span class="text-[10px] text-slate-400 font-medium block">Total Travel Corridor</span>
-              <p class="font-medium text-slate-100 font-mono mt-0.5">
-                {{ totalDistanceKm()?.toFixed(2) }} km
-                <span class="text-[10px] text-slate-400">({{ totalDistanceMiles()?.toFixed(1) }} mi)</span>
-              </p>
-            </div>
-          </div>
-
-          <!-- Action buttons for Gemini AI & Audio -->
-          <div class="flex items-center gap-2 pt-0.5">
-            <button (click)="fetchMidpointInfo()" 
-                    [disabled]="isLoadingInfo()" 
-                    class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 active:bg-emerald-500/40 border border-emerald-400/30 disabled:opacity-50 text-emerald-200 font-medium py-2 px-3 rounded-lg transition shadow-sm text-xs flex items-center justify-center gap-2 backdrop-blur-sm">
-              @if(isLoadingInfo()) {
-                <svg class="animate-spin h-3.5 w-3.5 text-emerald-300" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                <span>Searching Area...</span>
-              } @else {
-                <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                <span>Explore Midpoint & Spots</span>
-              }
-            </button>
-
-            @if(midpointInfo()?.text) {
-              @if(isSpeaking()) {
-                <button (click)="stopSpeaking()" class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 p-2 rounded-lg shadow-sm transition backdrop-blur-sm" title="Stop Speech">
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
-                  </svg>
-                </button>
-              } @else {
-                <button (click)="speak(midpointInfo()!.text)" class="bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-200 p-2 rounded-lg shadow-sm transition backdrop-blur-sm" title="Read Aloud">
-                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M13.5 4.06c0-1.336-1.616-2.005-2.56-1.06l-4.5 4.5H4.508c-1.141 0-2.318.664-2.66 1.905A9.76 9.76 0 001.5 12c0 .898.121 1.768.35 2.595.341 1.24 1.518 1.905 2.66 1.905H6.44l4.5 4.5c.944.945 2.56.276 2.56-1.06V4.06zM18.584 5.106a.75.75 0 011.06 0c3.808 3.807 3.808 9.98 0 13.788a.75.75 0 11-1.06-1.06 8.25 8.25 0 000-11.668.75.75 0 010-1.06z" />
-                    <path d="M15.932 7.757a.75.75 0 011.061 0 6 6 0 010 8.486.75.75 0 01-1.06-1.061 4.5 4.5 0 000-6.364.75.75 0 010-1.06z" />
-                  </svg>
-                </button>
-              }
-            }
-          </div>
-
-          <!-- Midpoint Info display from Gemini / Geocoder -->
-          @if (midpointInfo(); as info) {
-            <div class="mt-2 text-xs text-slate-200 bg-slate-950/60 backdrop-blur-md p-3.5 rounded-xl border border-white/[0.08] space-y-2.5">
-              <div class="font-medium text-emerald-300 flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                </svg>
-                <span>Midpoint Area Details:</span>
-              </div>
-              <p class="whitespace-pre-wrap leading-relaxed text-slate-300">{{ info.text }}</p>
-              
-              <!-- Direct Navigation Quick Links -->
-              <div class="pt-2 border-t border-white/[0.06] flex items-center gap-2">
-                <a [href]="'https://www.google.com/maps/search/?api=1&query=' + mid.lat + ',' + mid.lng" 
-                   target="_blank" 
-                   rel="noopener noreferrer" 
-                   class="flex-1 text-center py-1.5 px-2 bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white font-medium rounded-lg text-[11px] border border-white/10 transition backdrop-blur-sm">
-                  Google Maps &nearr;
-                </a>
-                <a [href]="'https://www.google.com/maps/search/cafes+and+restaurants/@' + mid.lat + ',' + mid.lng + ',14z'" 
-                   target="_blank" 
-                   rel="noopener noreferrer" 
-                   class="flex-1 text-center py-1.5 px-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-medium rounded-lg text-[11px] border border-emerald-400/25 transition backdrop-blur-sm">
-                  Nearby Cafes &nearr;
-                </a>
-              </div>
-
-              @if (info.sources.length > 0) {
-                <div class="mt-2 pt-2 border-t border-white/[0.06]">
-                  <span class="font-semibold text-[10px] text-slate-400 uppercase tracking-wider block mb-1">Sources & Grounding:</span>
-                  <div class="flex flex-wrap gap-1.5">
-                    @for(source of info.sources; track source.uri) {
-                      <a [href]="source.uri" target="_blank" rel="noopener noreferrer" 
-                         class="inline-block px-2 py-0.5 bg-white/[0.04] hover:bg-indigo-500/20 text-slate-300 hover:text-indigo-200 text-[10px] rounded border border-white/[0.08] hover:border-indigo-400/30 truncate max-w-[200px] transition backdrop-blur-sm">
-                        {{ source.title || 'Source link' }} &nearr;
-                      </a>
+        <!-- Shared Glassmorphic InfoWindow -->
+        <map-info-window #infoWindow="mapInfoWindow">
+          @if (selectedInfo(); as info) {
+            <div class="min-w-[200px] max-w-[260px] space-y-1.5 text-slate-100">
+              <div class="flex items-start justify-between gap-2">
+                <h3 class="text-xs font-semibold leading-snug text-white">{{ info.title }}</h3>
+                @if (info.rating !== null && info.rating !== undefined) {
+                  <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-amber-300 text-[10px] font-semibold whitespace-nowrap">
+                    &#9733; {{ info.rating.toFixed(1) }}
+                    @if (info.userRatingCount) {
+                      <span class="text-slate-400 font-normal">({{ info.userRatingCount }})</span>
                     }
-                  </div>
+                  </span>
+                }
+              </div>
+              <p class="text-[11px] text-slate-300 leading-relaxed">{{ info.subtitle }}</p>
+              @if (info.detail) {
+                <p class="text-[10px] font-mono text-slate-400">{{ info.detail }}</p>
+              }
+              @if (info.mapsUrl) {
+                <div class="pt-1">
+                  <a
+                    [href]="info.mapsUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300 hover:text-emerald-200 underline"
+                  >
+                    Open in Google Maps &nearr;
+                  </a>
                 </div>
               }
             </div>
           }
+        </map-info-window>
+      </google-map>
+    } @else {
+      <div class="h-full w-full flex items-center justify-center bg-slate-950 px-6">
+        <div class="max-w-sm bg-slate-900/80 backdrop-blur-xl border border-white/10 rounded-2xl p-5 text-center space-y-2.5 shadow-xl">
+          @if (mapsLoadError()) {
+            <div class="w-9 h-9 mx-auto rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-slate-100">Google Maps Unavailable</p>
+            <p class="text-xs text-slate-400 leading-relaxed">{{ mapsLoadError() }}</p>
+          } @else {
+            <div class="w-8 h-8 mx-auto rounded-full border-2 border-emerald-400/30 border-t-emerald-400 animate-spin"></div>
+            <p class="text-xs font-medium text-slate-300">Loading Google Maps Platform...</p>
+          }
         </div>
-      }
+      </div>
+    }
+
+    <!-- Top-Right Glassmorphic Map Type & Recenter Controls -->
+    @if (mapsReady()) {
+      <div class="hidden md:flex items-center gap-1.5 absolute top-3 right-3 z-20 bg-slate-950/70 backdrop-blur-xl border border-white/10 rounded-xl p-1 shadow-[0_12px_30px_rgba(0,0,0,0.45)]">
+        @for (type of mapTypes; track type.id) {
+          <button
+            type="button"
+            (click)="setMapType(type.id)"
+            [class]="selectedMapType() === type.id ? 'bg-white/15 text-white border-white/20' : 'text-slate-400 hover:text-slate-100 border-transparent hover:bg-white/[0.06]'"
+            class="px-2.5 py-1 rounded-lg text-[11px] font-medium border transition"
+          >
+            {{ type.label }}
+          </button>
+        }
+        <div class="w-px h-4 bg-white/10 mx-0.5"></div>
+        <button
+          type="button"
+          (click)="fitCurrentView()"
+          class="px-2.5 py-1 rounded-lg text-[11px] font-medium text-emerald-300 hover:text-emerald-200 hover:bg-emerald-500/15 transition flex items-center gap-1"
+          title="Fit all pins in view"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+          </svg>
+          <span>Fit</span>
+        </button>
+      </div>
+    }
+
+    <!-- Map Click Active Prompt Overlay Banner -->
+    @if (mapClickTarget() !== 'none') {
+      <div class="absolute top-4 left-1/2 transform -translate-x-1/2 z-30 bg-slate-900/85 backdrop-blur-xl text-white px-5 py-2.5 rounded-full shadow-[0_12px_32px_rgba(0,0,0,0.5)] border border-indigo-400/40 flex items-center gap-3">
+        <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></div>
+        <span class="text-xs font-medium tracking-wide">
+          Click anywhere on the map to set
+          <span class="uppercase font-bold text-indigo-300 underline tracking-wider ml-0.5">
+            {{ mapClickTarget() === 'user' ? 'Your Location' : "Friend's Location" }}
+          </span>
+        </span>
+        <button
+          type="button"
+          (click)="setMapClickMode('none')"
+          class="ml-1 bg-white/10 hover:bg-white/20 active:bg-white/30 text-slate-200 border border-white/15 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition backdrop-blur-md"
+        >
+          Cancel
+        </button>
+      </div>
+    }
+
+    <!-- Main Floating Control Panel (Muted Glassmorphic Surface — leaves bottom-left Google logo clear) -->
+    <div class="absolute top-3 left-3 right-3 md:right-auto md:w-[430px] z-20 pointer-events-none">
+      <div class="pointer-events-auto bg-slate-950/75 backdrop-blur-2xl rounded-2xl shadow-[0_24px_50px_-12px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.08)] p-4 md:p-5 space-y-3.5 max-h-[calc(100vh-56px)] overflow-y-auto scrollbar-glass transition-all">
+
+        <!-- App Header -->
+        <header class="flex items-center justify-between border-b border-white/[0.08] pb-3">
+          <div>
+            <div class="flex items-center gap-2.5">
+              <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500/30 to-sky-500/30 border border-emerald-400/30 backdrop-blur-md flex items-center justify-center text-emerald-200 font-bold text-xs shadow-inner">
+                M
+              </div>
+              <h1 class="text-lg font-semibold text-slate-100 tracking-tight">Midway Meet</h1>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-0.5">Geographic midpoint, nearby spots & driving routes</p>
+          </div>
+          <span class="text-[10px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-slate-300">
+            Google Maps
+          </span>
+        </header>
+
+        <!-- Alert Banners -->
+        @if (locationError()) {
+          <div class="bg-amber-500/10 backdrop-blur-md border border-amber-500/25 text-amber-200/90 p-3 rounded-xl text-xs space-y-1 relative">
+            <div class="flex items-start justify-between">
+              <div class="flex items-center gap-1.5 font-medium text-amber-200">
+                <svg class="w-4 h-4 text-amber-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <span>Location Notice</span>
+              </div>
+              <button type="button" (click)="dismissLocationError()" class="text-amber-300/80 hover:text-amber-200 text-sm font-bold leading-none">&times;</button>
+            </div>
+            <p class="pl-5 leading-relaxed text-amber-200/80">{{ locationError() }}</p>
+            <div class="pl-5 pt-1 flex gap-2">
+              <button type="button" (click)="setMapClickMode('user')" class="underline font-medium hover:text-white transition">
+                Pin on map
+              </button>
+              <span>&bull;</span>
+              <button type="button" (click)="showManualUserInputs.set(true)" class="underline font-medium hover:text-white transition">
+                Enter coordinates
+              </button>
+            </div>
+          </div>
+        }
+
+        @if (validationError()) {
+          <div class="bg-rose-500/10 backdrop-blur-md border border-rose-500/25 text-rose-200/90 p-3 rounded-xl text-xs flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-rose-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span>{{ validationError() }}</span>
+            </div>
+            <button type="button" (click)="dismissValidationError()" class="text-rose-300 hover:text-rose-100 font-bold ml-2">&times;</button>
+          </div>
+        }
+
+        @if (infoMessage()) {
+          <div class="bg-indigo-500/10 backdrop-blur-md border border-indigo-500/25 text-indigo-200/90 p-2.5 rounded-xl text-xs flex items-center justify-between">
+            <span>{{ infoMessage() }}</span>
+            <button type="button" (click)="dismissInfo()" class="text-indigo-300 hover:text-indigo-100 font-bold ml-2">&times;</button>
+          </div>
+        }
+
+        <!-- Quick Preset Cities -->
+        <div class="space-y-1.5">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Quick Presets</span>
+          <div class="grid grid-cols-2 gap-1.5">
+            @for (preset of presets; track preset.name) {
+              <button
+                type="button"
+                (click)="loadPreset(preset)"
+                class="px-2.5 py-1.5 text-xs font-medium bg-white/[0.03] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.08] hover:border-white/20 rounded-lg text-slate-300 hover:text-slate-100 transition backdrop-blur-md text-left truncate"
+              >
+                {{ preset.name }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- Section 1: Your Location (Muted Sky Tone) -->
+        <div class="p-3.5 bg-white/[0.025] backdrop-blur-md rounded-xl border border-sky-400/20 space-y-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)]">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center text-[10px] font-bold">1</span>
+              <h2 class="font-medium text-xs text-sky-200 uppercase tracking-wider">Your Location</h2>
+            </div>
+            @if (isTracking()) {
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 backdrop-blur-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1"></span>
+                GPS Active
+              </span>
+            } @else if (userPlaceLabel()) {
+              <span class="text-[11px] text-sky-300/90 truncate max-w-[160px]">{{ userPlaceLabel() }}</span>
+            }
+          </div>
+
+          <!-- Places API (New) Autocomplete Host -->
+          <div #userAutocompleteHost class="w-full min-h-[36px] rounded-lg overflow-hidden"></div>
+
+          @if (userLocation(); as loc) {
+            <div class="font-mono text-[11px] text-slate-200 bg-slate-950/40 border border-white/[0.06] px-2.5 py-1.5 rounded-lg flex justify-between items-center">
+              <span class="text-slate-400">Lat: <b class="text-sky-300 font-medium">{{ loc.lat.toFixed(5) }}</b></span>
+              <span class="text-slate-400">Lng: <b class="text-sky-300 font-medium">{{ loc.lng.toFixed(5) }}</b></span>
+            </div>
+          }
+
+          <div class="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              (click)="toggleTracking()"
+              [class]="isTracking() ? 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/30 text-rose-200' : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/30 text-sky-200'"
+              class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <svg class="w-3.5 h-3.5 opacity-80" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              {{ isTracking() ? 'Stop GPS' : 'Use My GPS' }}
+            </button>
+
+            <button
+              type="button"
+              (click)="setMapClickMode('user')"
+              [class]="mapClickTarget() === 'user' ? 'bg-sky-500/30 border-sky-400 text-sky-100 ring-1 ring-sky-400/40' : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10 text-slate-200'"
+              class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <svg class="w-3.5 h-3.5 opacity-80" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+              </svg>
+              {{ mapClickTarget() === 'user' ? 'Cancel Click' : 'Click Map' }}
+            </button>
+          </div>
+
+          <!-- Manual user coordinates accordion -->
+          <div class="pt-0.5">
+            <button
+              type="button"
+              (click)="showManualUserInputs.set(!showManualUserInputs())"
+              class="text-[11px] font-medium text-slate-400 hover:text-slate-200 transition flex items-center gap-1"
+            >
+              <span>{{ showManualUserInputs() ? '▲ Hide manual coordinates' : '▼ Type manual coordinates' }}</span>
+            </button>
+
+            @if (showManualUserInputs()) {
+              <div class="mt-2 space-y-2 pt-2 border-t border-white/[0.06]">
+                <div class="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    step="any"
+                    [value]="userManualLat()"
+                    (input)="onUserLatInput($event)"
+                    placeholder="Latitude"
+                    class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-sky-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    [value]="userManualLng()"
+                    (input)="onUserLngInput($event)"
+                    placeholder="Longitude"
+                    class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-sky-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  (click)="applyManualUserLocation()"
+                  class="w-full bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 font-medium py-1.5 px-3 rounded-lg text-xs transition backdrop-blur-sm"
+                >
+                  Apply My Coordinates
+                </button>
+              </div>
+            }
+          </div>
+        </div>
+
+        <!-- Section 2: Friend's Location (Muted Rose Tone) -->
+        <div class="p-3.5 bg-white/[0.025] backdrop-blur-md rounded-xl border border-rose-400/20 space-y-2.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.04)]">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-rose-500/20 border border-rose-400/30 text-rose-300 flex items-center justify-center text-[10px] font-bold">2</span>
+              <h2 class="font-medium text-xs text-rose-200 uppercase tracking-wider">Friend's Location</h2>
+            </div>
+            @if (friendPlaceLabel()) {
+              <span class="text-[11px] text-rose-300/90 truncate max-w-[160px]">{{ friendPlaceLabel() }}</span>
+            } @else if (friendLocation(); as floc) {
+              <span class="text-[11px] font-mono text-rose-300/80">
+                {{ floc.lat.toFixed(3) }}, {{ floc.lng.toFixed(3) }}
+              </span>
+            }
+          </div>
+
+          <!-- Places API (New) Autocomplete Host -->
+          <div #friendAutocompleteHost class="w-full min-h-[36px] rounded-lg overflow-hidden"></div>
+
+          @if (friendLocation(); as floc) {
+            <div class="font-mono text-[11px] text-slate-200 bg-slate-950/40 border border-white/[0.06] px-2.5 py-1.5 rounded-lg flex justify-between items-center">
+              <span class="text-slate-400">Lat: <b class="text-rose-300 font-medium">{{ floc.lat.toFixed(5) }}</b></span>
+              <span class="text-slate-400">Lng: <b class="text-rose-300 font-medium">{{ floc.lng.toFixed(5) }}</b></span>
+            </div>
+          }
+
+          <div class="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              (click)="showManualFriendInputs.set(!showManualFriendInputs())"
+              class="w-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-slate-200 font-medium py-1.5 px-3 rounded-lg text-xs transition backdrop-blur-sm shadow-sm"
+            >
+              {{ showManualFriendInputs() ? 'Hide Lat/Lng' : 'Manual Lat/Lng' }}
+            </button>
+            <button
+              type="button"
+              (click)="setMapClickMode('friend')"
+              [class]="mapClickTarget() === 'friend' ? 'bg-rose-500/30 border-rose-400 text-rose-100 ring-1 ring-rose-400/40' : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-400/30 text-rose-200'"
+              class="w-full font-medium py-1.5 px-3 rounded-lg text-xs transition border backdrop-blur-sm shadow-sm flex items-center justify-center gap-1"
+            >
+              {{ mapClickTarget() === 'friend' ? 'Cancel Click' : 'Click Map' }}
+            </button>
+          </div>
+
+          @if (showManualFriendInputs()) {
+            <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+              <div class="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  step="any"
+                  [value]="friendLat()"
+                  (input)="onFriendLatInput($event)"
+                  placeholder="-90 to 90"
+                  class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-rose-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  [value]="friendLng()"
+                  (input)="onFriendLngInput($event)"
+                  placeholder="-180 to 180"
+                  class="w-full px-2.5 py-1.5 bg-slate-950/40 border border-white/10 focus:border-rose-400/40 rounded-lg text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                (click)="setFriendLocation()"
+                class="w-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 font-medium py-1.5 px-3 rounded-lg text-xs transition backdrop-blur-sm shadow-sm"
+              >
+                Save Friend Coordinates
+              </button>
+            </div>
+          }
+        </div>
+
+        <!-- Section 3: Meetup Results (Muted Emerald Tone) -->
+        @if (midpoint(); as mid) {
+          <div class="p-3.5 bg-white/[0.035] backdrop-blur-md rounded-xl border border-emerald-400/25 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center text-[10px] font-bold">3</span>
+                <h2 class="font-medium text-xs text-emerald-200 uppercase tracking-wider">Meetup Point</h2>
+              </div>
+              <span class="px-2 py-0.5 bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold rounded uppercase tracking-wider backdrop-blur-sm">
+                Haversine
+              </span>
+            </div>
+
+            <!-- Midpoint coordinates -->
+            <div class="grid grid-cols-2 gap-2 bg-slate-950/40 border border-white/[0.06] p-2.5 rounded-lg">
+              <div>
+                <span class="text-[10px] uppercase font-medium text-slate-400 block">Midpoint Lat</span>
+                <span class="font-mono text-xs font-medium text-emerald-300">{{ mid.lat.toFixed(6) }}</span>
+              </div>
+              <div>
+                <span class="text-[10px] uppercase font-medium text-slate-400 block">Midpoint Lng</span>
+                <span class="font-mono text-xs font-medium text-emerald-300">{{ mid.lng.toFixed(6) }}</span>
+              </div>
+            </div>
+
+            <!-- Straight-line Distance Metrics -->
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="p-2 bg-white/[0.03] border border-white/[0.06] rounded-lg">
+                <span class="text-[10px] text-slate-400 font-medium block">Distance Each</span>
+                <p class="font-medium text-slate-100 font-mono mt-0.5">
+                  {{ distanceToMidpointKm()?.toFixed(1) }} km
+                  <span class="text-[10px] text-slate-400">({{ distanceToMidpointMiles()?.toFixed(1) }} mi)</span>
+                </p>
+              </div>
+              <div class="p-2 bg-white/[0.03] border border-white/[0.06] rounded-lg">
+                <span class="text-[10px] text-slate-400 font-medium block">Total Corridor</span>
+                <p class="font-medium text-slate-100 font-mono mt-0.5">
+                  {{ totalDistanceKm()?.toFixed(1) }} km
+                  <span class="text-[10px] text-slate-400">({{ totalDistanceMiles()?.toFixed(1) }} mi)</span>
+                </p>
+              </div>
+            </div>
+
+            <!-- Driving Routes Comparison (Routes API JS SDK) -->
+            <div class="space-y-2 pt-1 border-t border-white/[0.06]">
+              <div class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  (click)="computeDrivingRoutes()"
+                  [disabled]="isLoadingRoutes() || !mapsReady()"
+                  class="flex-1 bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 disabled:opacity-50 text-indigo-200 font-medium py-1.5 px-3 rounded-lg transition text-xs flex items-center justify-center gap-1.5"
+                >
+                  @if (isLoadingRoutes()) {
+                    <span class="w-3 h-3 rounded-full border-2 border-indigo-300/30 border-t-indigo-300 animate-spin"></span>
+                    <span>Calculating Routes...</span>
+                  } @else {
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                    </svg>
+                    <span>Compute Driving Routes</span>
+                  }
+                </button>
+                @if (hasActiveDrivingRoutes()) {
+                  <button
+                    type="button"
+                    (click)="clearDrivingRoutes()"
+                    class="px-2.5 py-1.5 text-[11px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300 rounded-lg transition"
+                  >
+                    Clear
+                  </button>
+                }
+              </div>
+
+              @if (routesError()) {
+                <p class="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                  {{ routesError() }}
+                </p>
+              }
+
+              @if (userRoute() || friendRoute()) {
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  @if (userRoute(); as uRoute) {
+                    <div class="p-2 bg-sky-500/10 border border-sky-400/25 rounded-lg">
+                      <span class="text-[10px] text-sky-300 font-medium block">Your Drive</span>
+                      <p class="font-semibold text-white mt-0.5">{{ uRoute.durationText }}</p>
+                      <p class="text-[10px] text-slate-300 font-mono">{{ uRoute.distanceText }}</p>
+                    </div>
+                  }
+                  @if (friendRoute(); as fRoute) {
+                    <div class="p-2 bg-rose-500/10 border border-rose-400/25 rounded-lg">
+                      <span class="text-[10px] text-rose-300 font-medium block">Friend's Drive</span>
+                      <p class="font-semibold text-white mt-0.5">{{ fRoute.durationText }}</p>
+                      <p class="text-[10px] text-slate-300 font-mono">{{ fRoute.distanceText }}</p>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+
+            <!-- Places API (New) Nearby Meetup Spots -->
+            <div class="space-y-2 pt-2 border-t border-white/[0.06]">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Nearby Meetup Spots</span>
+                <span class="text-[10px] text-slate-500">Places API</span>
+              </div>
+
+              <div class="grid grid-cols-4 gap-1">
+                @for (cat of spotCategories; track cat.id) {
+                  <button
+                    type="button"
+                    (click)="selectSpotCategory(cat.id)"
+                    [class]="selectedCategory() === cat.id ? 'bg-amber-500/25 border-amber-400/40 text-amber-200' : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-slate-400 hover:text-slate-200'"
+                    class="py-1 px-1.5 rounded-lg text-[11px] font-medium border transition text-center"
+                  >
+                    {{ cat.label }}
+                  </button>
+                }
+              </div>
+
+              <button
+                type="button"
+                (click)="searchNearbySpots()"
+                [disabled]="isLoadingSpots() || !mapsReady()"
+                class="w-full bg-emerald-500/20 hover:bg-emerald-500/30 active:bg-emerald-500/40 border border-emerald-400/30 disabled:opacity-50 text-emerald-200 font-medium py-2 px-3 rounded-lg transition shadow-sm text-xs flex items-center justify-center gap-2 backdrop-blur-sm"
+              >
+                @if (isLoadingSpots()) {
+                  <span class="w-3.5 h-3.5 rounded-full border-2 border-emerald-300/30 border-t-emerald-300 animate-spin"></span>
+                  <span>Finding Nearby Spots...</span>
+                } @else {
+                  <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                  <span>Find Nearby Spots on Map</span>
+                }
+              </button>
+
+              @if (spotsError()) {
+                <p class="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                  {{ spotsError() }}
+                </p>
+              }
+
+              @if (nearbySpots().length > 0) {
+                <div class="space-y-1.5 max-h-48 overflow-y-auto scrollbar-glass pr-0.5">
+                  @for (spot of nearbySpots(); track spot.id; let idx = $index) {
+                    <div
+                      (click)="focusSpotFromList(spot, idx)"
+                      class="p-2.5 rounded-xl bg-slate-950/55 hover:bg-slate-900/80 border border-white/[0.07] hover:border-amber-400/35 cursor-pointer transition space-y-1"
+                    >
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <span class="w-5 h-5 rounded-full bg-amber-500/90 text-slate-950 font-bold text-[10px] flex items-center justify-center flex-shrink-0">
+                            {{ idx + 1 }}
+                          </span>
+                          <span class="text-xs font-medium text-slate-100 truncate">{{ spot.name }}</span>
+                        </div>
+                        @if (spot.rating !== null && spot.rating !== undefined) {
+                          <span class="text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                            &#9733; {{ spot.rating.toFixed(1) }}
+                          </span>
+                        }
+                      </div>
+                      <p class="text-[11px] text-slate-400 truncate pl-7">{{ spot.address }}</p>
+                      @if (spot.googleMapsURI) {
+                        <div class="pl-7 pt-0.5">
+                          <a
+                            [href]="spot.googleMapsURI"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="$event.stopPropagation()"
+                            class="text-[10px] font-medium text-emerald-300 hover:text-emerald-200 underline"
+                          >
+                            View on Google Maps &nearr;
+                          </a>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              } @else if (spotsSearchedOnce() && !isLoadingSpots() && !spotsError()) {
+                <p class="text-[11px] text-slate-400 text-center py-2 bg-slate-950/35 rounded-lg border border-white/[0.05]">
+                  No spots found in this category near the midpoint. Try another category or adjust pins.
+                </p>
+              }
+            </div>
+
+            <!-- Action buttons for Gemini Area Brief & Audio -->
+            <div class="flex items-center gap-2 pt-2 border-t border-white/[0.06]">
+              <button
+                type="button"
+                (click)="fetchMidpointInfo()"
+                [disabled]="isLoadingInfo()"
+                class="flex-1 bg-white/[0.06] hover:bg-white/[0.11] border border-white/15 disabled:opacity-50 text-slate-200 font-medium py-1.5 px-3 rounded-lg transition shadow-sm text-xs flex items-center justify-center gap-1.5 backdrop-blur-sm"
+              >
+                @if (isLoadingInfo()) {
+                  <span class="w-3.5 h-3.5 rounded-full border-2 border-slate-300/30 border-t-slate-200 animate-spin"></span>
+                  <span>Summarizing Area...</span>
+                } @else {
+                  <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                  <span>Area Overview & Audio</span>
+                }
+              </button>
+
+              @if (midpointInfo()?.text) {
+                @if (isSpeaking()) {
+                  <button
+                    type="button"
+                    (click)="stopSpeaking()"
+                    class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-200 p-1.5 rounded-lg shadow-sm transition backdrop-blur-sm"
+                    title="Stop Speech"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+                    </svg>
+                  </button>
+                } @else {
+                  <button
+                    type="button"
+                    (click)="speak(midpointInfo()!.text)"
+                    class="bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-slate-200 p-1.5 rounded-lg shadow-sm transition backdrop-blur-sm"
+                    title="Read Aloud"
+                  >
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M13.5 4.06c0-1.336-1.616-2.005-2.56-1.06l-4.5 4.5H4.508c-1.141 0-2.318.664-2.66 1.905A9.76 9.76 0 001.5 12c0 .898.121 1.768.35 2.595.341 1.24 1.518 1.905 2.66 1.905H6.44l4.5 4.5c.944.945 2.56.276 2.56-1.06V4.06zM18.584 5.106a.75.75 0 011.06 0c3.808 3.807 3.808 9.98 0 13.788a.75.75 0 11-1.06-1.06 8.25 8.25 0 000-11.668.75.75 0 010-1.06z" />
+                      <path d="M15.932 7.757a.75.75 0 011.061 0 6 6 0 010 8.486.75.75 0 01-1.06-1.061 4.5 4.5 0 000-6.364.75.75 0 010-1.06z" />
+                    </svg>
+                  </button>
+                }
+              }
+            </div>
+
+            <!-- Midpoint Overview display -->
+            @if (midpointInfo(); as info) {
+              <div class="mt-2 text-xs text-slate-200 bg-slate-950/60 backdrop-blur-md p-3 rounded-xl border border-white/[0.08] space-y-2">
+                <p class="whitespace-pre-wrap leading-relaxed text-slate-300">{{ info.text }}</p>
+
+                @if (info.sources.length > 0) {
+                  <div class="pt-2 border-t border-white/[0.06]">
+                    <span class="font-semibold text-[10px] text-slate-400 uppercase tracking-wider block mb-1">Sources:</span>
+                    <div class="flex flex-wrap gap-1.5">
+                      @for (source of info.sources; track source.uri) {
+                        <a
+                          [href]="source.uri"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="inline-block px-2 py-0.5 bg-white/[0.04] hover:bg-indigo-500/20 text-slate-300 hover:text-indigo-200 text-[10px] rounded border border-white/[0.08] hover:border-indigo-400/30 truncate max-w-[200px] transition"
+                        >
+                          {{ source.title || 'Source link' }} &nearr;
+                        </a>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
     </div>
   </div>
 </div>

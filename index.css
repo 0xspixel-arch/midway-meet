@@ -1,68 +1,59 @@
 @import "tailwindcss";
 
-/* Glassmorphism theme and Leaflet map styling */
-#midway-map {
-  width: 100%;
+/* Full-viewport sizing to prevent map height collapse */
+html,
+body,
+app-root {
   height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
   background: #090d16;
 }
 
-/* Subtle map tiles tone to complement glass overlay */
-.leaflet-tile {
-  filter: brightness(0.88) contrast(1.08) saturate(0.85);
+google-map,
+google-map .map-container {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
 }
 
-/* Glassmorphic Leaflet Popups */
-.leaflet-popup-content-wrapper {
-  background: rgba(15, 23, 42, 0.75) !important;
-  backdrop-filter: blur(16px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  color: #f1f5f9 !important;
+/* Muted Dark Glassmorphic Styling for Google Maps InfoWindow */
+.gm-style .gm-style-iw-c {
+  background: rgba(15, 23, 42, 0.88) !important;
+  backdrop-filter: blur(18px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
   border-radius: 14px !important;
-  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05) !important;
-  padding: 4px 6px !important;
-}
-
-.leaflet-popup-tip {
-  background: rgba(15, 23, 42, 0.75) !important;
-  backdrop-filter: blur(16px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-}
-
-.leaflet-popup-content {
-  margin: 10px 14px !important;
-  line-height: 1.5 !important;
-  font-size: 12px !important;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.65) !important;
+  padding: 12px 14px !important;
   color: #f1f5f9 !important;
 }
 
-/* Glassmorphic Leaflet Map Zoom Controls */
-.leaflet-control-zoom {
-  border: none !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
-  border-radius: 12px !important;
-  overflow: hidden !important;
+.gm-style .gm-style-iw-d {
+  overflow: auto !important;
+  color: #f1f5f9 !important;
 }
 
-.leaflet-control-zoom a {
-  background: rgba(15, 23, 42, 0.65) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-  color: #e2e8f0 !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  transition: all 0.2s ease !important;
+.gm-style .gm-style-iw-tc::after {
+  background: rgba(15, 23, 42, 0.92) !important;
 }
 
-.leaflet-control-zoom a:hover {
-  background: rgba(30, 41, 59, 0.85) !important;
-  color: #ffffff !important;
+.gm-style button.gm-ui-hover-effect {
+  opacity: 0.75 !important;
+  filter: invert(1) brightness(1.4);
 }
 
-/* Custom Marker Pins */
-.custom-map-pin {
-  background: transparent !important;
-  border: none !important;
+.gm-style button.gm-ui-hover-effect:hover {
+  opacity: 1 !important;
+}
+
+/* PlaceAutocompleteElement styling inside dark glass panels */
+gmp-place-autocomplete {
+  width: 100%;
+  color-scheme: dark;
+  border-radius: 0.5rem;
+  font-size: 12px;
 }
 
 /* Glass panel scrollbar */
@@ -79,4 +70,3 @@
 .scrollbar-glass::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
 }
-
